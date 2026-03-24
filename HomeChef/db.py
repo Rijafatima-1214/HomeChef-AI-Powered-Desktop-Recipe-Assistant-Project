@@ -36,28 +36,6 @@ class Database:
             name TEXT UNIQUE
         )
         """)
-        # Meal plan tables
-        cur.execute("""
-        CREATE TABLE IF NOT EXISTS meal_plans (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT,
-            start_date TEXT,
-            preferences TEXT,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-        """)
-        cur.execute("""
-        CREATE TABLE IF NOT EXISTS meal_plan_items (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            meal_plan_id INTEGER,
-            day INTEGER,
-            meal_type TEXT,
-            recipe_id INTEGER,
-            custom_recipe TEXT,
-            FOREIGN KEY (meal_plan_id) REFERENCES meal_plans(id),
-            FOREIGN KEY (recipe_id) REFERENCES recipes(id)
-        )
-        """)
         conn.commit()
         # seed data if new
         if first:
@@ -190,117 +168,88 @@ class Database:
                 missing.append(ing)
         return missing
 
-    # Meal plan methods
-    def create_meal_plan(self, name="Weekly Plan", start_date="", preferences=None):
+    # Meal Plan functions
+    def create_meal_plan_table(self):
+        """Create meal plan table if not exists, drop and recreate if structure is wrong"""
         conn = self.get_conn()
         cur = conn.cursor()
-        cur.execute("INSERT INTO meal_plans (name, start_date, preferences) VALUES (?, ?, ?)",
-                    (name, start_date, json.dumps(preferences) if preferences else None))
-        plan_id = cur.lastrowid
-        conn.commit()
-        conn.close()
-        return plan_id
-
-    def get_meal_plan(self, plan_id):
-        conn = self.get_conn()
-        cur = conn.cursor()
-        cur.execute("SELECT id, name, start_date, preferences FROM meal_plans WHERE id=?", (plan_id,))
-        row = cur.fetchone()
-        conn.close()
-        if not row:
-            return None
-        return {
-            "id": row[0],
-            "name": row[1],
-            "start_date": row[2],
-            "preferences": json.loads(row[3]) if row[3] else None
-        }
-
-    def get_latest_meal_plan(self):
-        conn = self.get_conn()
-        cur = conn.cursor()
-        cur.execute("SELECT id, name, start_date, preferences FROM meal_plans ORDER BY created_at DESC LIMIT 1")
-        row = cur.fetchone()
-        conn.close()
-        if not row:
-            return None
-        return {
-            "id": row[0],
-            "name": row[1],
-            "start_date": row[2],
-            "preferences": json.loads(row[3]) if row[3] else None
-        }
-
-    def add_meal_to_plan(self, plan_id, day, meal_type, recipe_id=None, custom_recipe=None):
-        conn = self.get_conn()
-        cur = conn.cursor()
-        cur.execute("""INSERT INTO meal_plan_items (meal_plan_id, day, meal_type, recipe_id, custom_recipe)
-                       VALUES (?, ?, ?, ?, ?)""",
-                    (plan_id, day, meal_type, recipe_id, custom_recipe))
-        item_id = cur.lastrowid
-        conn.commit()
-        conn.close()
-        return item_id
-
-    def update_meal_in_plan(self, item_id, recipe_id=None, custom_recipe=None):
-        conn = self.get_conn()
-        cur = conn.cursor()
-        cur.execute("""UPDATE meal_plan_items SET recipe_id=?, custom_recipe=? WHERE id=?""",
-                    (recipe_id, custom_recipe, item_id))
+        
+        # Check if table exists and has correct structure
+        cur.execute("PRAGMA table_info(meal_plans)")
+        columns = [col[1] for col in cur.fetchall()]
+        
+        # If table doesn't exist or has wrong columns, recreate it
+        expected_columns = ['id', 'plan_name', 'plan_date', 'day', 'meal_type', 'recipe_id', 'custom_recipe']
+        if not columns or columns != expected_columns:
+            cur.execute("DROP TABLE IF EXISTS meal_plans")
+            cur.execute("""
+            CREATE TABLE meal_plans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                plan_name TEXT,
+                plan_date DATE DEFAULT (date('now')),
+                day INTEGER,
+                meal_type TEXT,
+                recipe_id INTEGER,
+                custom_recipe TEXT,
+                FOREIGN KEY (recipe_id) REFERENCES recipes (id)
+            )
+            """)
+        
         conn.commit()
         conn.close()
 
-    def remove_meal_from_plan(self, item_id):
+    def save_meal_plan(self, plan_data, plan_name="默认计划"):
+        """Save a meal plan
+        plan_data: dict of (day, meal_type) -> recipe dict
+        """
         conn = self.get_conn()
         cur = conn.cursor()
-        cur.execute("DELETE FROM meal_plan_items WHERE id=?", (item_id,))
-        conn.commit()
-        conn.close()
+        try:
+            # Clear existing plan for current week (simple approach)
+            cur.execute("DELETE FROM meal_plans WHERE plan_name = ?", (plan_name,))
+            
+            for (day, meal_type), recipe in plan_data.items():
+                if not recipe:
+                    continue
+                    
+                recipe_id = recipe.get('id') if recipe.get('id') else None
+                custom_recipe = None
+                
+                if not recipe_id:
+                    # Save custom recipe as JSON
+                    import json
+                    custom_recipe = json.dumps(recipe)
+                
+                cur.execute("""
+                INSERT INTO meal_plans (plan_name, day, meal_type, recipe_id, custom_recipe)
+                VALUES (?, ?, ?, ?, ?)
+                """, (plan_name, day, meal_type, recipe_id, custom_recipe))
+            
+            conn.commit()
+        finally:
+            conn.close()
 
-    def get_meal_plan_items(self, plan_id):
+    def load_meal_plan(self, plan_name="默认计划"):
+        """Load a meal plan"""
         conn = self.get_conn()
         cur = conn.cursor()
-        cur.execute("""SELECT mpi.id, mpi.day, mpi.meal_type, mpi.recipe_id, mpi.custom_recipe,
-                              r.title, r.ingredients, r.steps, r.time, r.difficulty
-                       FROM meal_plan_items mpi
-                       LEFT JOIN recipes r ON mpi.recipe_id = r.id
-                       WHERE mpi.meal_plan_id=?
-                       ORDER BY mpi.day, CASE mpi.meal_type WHEN 'Breakfast' THEN 1 WHEN 'Lunch' THEN 2 WHEN 'Dinner' THEN 3 END""",
-                    (plan_id,))
+        cur.execute("""
+        SELECT day, meal_type, recipe_id, custom_recipe 
+        FROM meal_plans 
+        WHERE plan_name = ?
+        """, (plan_name,))
         rows = cur.fetchall()
         conn.close()
-        items = []
+        
+        plan_data = {}
+        import json
+        
         for row in rows:
-            item = {
-                "id": row[0],
-                "day": row[1],
-                "meal_type": row[2],
-                "recipe_id": row[3],
-                "custom_recipe": row[4]
-            }
-            if row[5]:
-                item["recipe"] = {
-                    "id": row[3],
-                    "title": row[5],
-                    "ingredients": json.loads(row[6]) if row[6] else [],
-                    "steps": json.loads(row[7]) if row[7] else [],
-                    "time": row[8],
-                    "difficulty": row[9]
-                }
-            items.append(item)
-        return items
-
-    def clear_meal_plan_items(self, plan_id):
-        conn = self.get_conn()
-        cur = conn.cursor()
-        cur.execute("DELETE FROM meal_plan_items WHERE meal_plan_id=?", (plan_id,))
-        conn.commit()
-        conn.close()
-
-    def get_meal_plan_ingredients(self, plan_id):
-        items = self.get_meal_plan_items(plan_id)
-        all_ingredients = []
-        for item in items:
-            if item.get("recipe"):
-                all_ingredients.extend(item["recipe"]["ingredients"])
-        return list(set(all_ingredients))
+            day, meal_type, recipe_id, custom_recipe = row
+            if recipe_id:
+                recipe = self.get_recipe_by_id(recipe_id)
+                plan_data[(day, meal_type)] = recipe
+            elif custom_recipe:
+                plan_data[(day, meal_type)] = json.loads(custom_recipe)
+                
+        return plan_data
