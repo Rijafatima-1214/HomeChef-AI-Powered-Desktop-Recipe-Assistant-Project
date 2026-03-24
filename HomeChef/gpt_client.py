@@ -8,12 +8,14 @@ from typing import List
 
 OPENAI_KEY = os.getenv("OPENAI_API_KEY")
 
+client = None
 try:
-    import openai
+    from openai import OpenAI
     if OPENAI_KEY:
-        openai.api_key = OPENAI_KEY
+        client = OpenAI(api_key=OPENAI_KEY)
 except Exception:
-    openai = None
+    OpenAI = None
+    client = None
 
 def _safe_response(prompt: str) -> str:
     # A lightweight fallback if OpenAI key is missing or package not available.
@@ -24,7 +26,7 @@ def _safe_response(prompt: str) -> str:
 
 class GPTClient:
     def __init__(self):
-        self.available = (OPENAI_KEY is not None) and (openai is not None)
+        self.available = (OPENAI_KEY is not None) and (client is not None)
 
     def suggest_recipes_with_gpt(self, ingredients: List[str], db_matches: List[dict]) -> str:
         prompt = f"""You are a helpful cooking assistant. The user has the following ingredients: {', '.join(ingredients)}.
@@ -38,8 +40,8 @@ Third, give 3 substitution suggestions for common missing items."""
                 {"role":"system", "content":"You are a helpful cooking assistant that gives concise recipe ideas and substitutions."},
                 {"role":"user", "content": prompt}
             ]
-            resp = openai.ChatCompletion.create(model="gpt-3.5-turbo", messages=messages, max_tokens=300)
-            return resp['choices'][0]['message']['content'].strip()
+            resp = client.chat.completions.create(model="gpt-3.5-turbo", messages=messages, max_tokens=300)
+            return resp.choices[0].message.content.strip()
         except Exception as e:
             return f"(OpenAI error) {e}"
 
@@ -54,7 +56,67 @@ Third, give 3 substitution suggestions for common missing items."""
                 {"role":"system", "content":"You are a helpful, concise cooking assistant."},
                 {"role":"user", "content": prompt}
             ]
-            resp = openai.ChatCompletion.create(model="gpt-3.5-turbo", messages=messages, max_tokens=300)
-            return resp['choices'][0]['message']['content'].strip()
+            resp = client.chat.completions.create(model="gpt-3.5-turbo", messages=messages, max_tokens=300)
+            return resp.choices[0].message.content.strip()
         except Exception as e:
             return f"(OpenAI error) {e}"
+
+    def generate_meal_plan(self, preferences: dict, available_recipes: list) -> str:
+        """Generate a 7-day meal plan based on user preferences"""
+        recipe_titles = [r['title'] for r in available_recipes]
+
+        prompt = f"""Generate a 7-day meal plan (breakfast, lunch, dinner) with these preferences:
+        - Diet type: {preferences.get('diet_type', 'Any')}
+        - Maximum cooking time per meal: {preferences.get('max_time', 30)} minutes
+        - Difficulty preference: {preferences.get('difficulty', 'Any')}
+        - Excluded ingredients: {', '.join(preferences.get('excluded', [])) if preferences.get('excluded') else 'None'}
+
+        Available recipes in the database: {', '.join(recipe_titles)}
+
+        Please provide the meal plan in JSON format with this structure:
+        {{
+            "days": [
+                {{
+                    "day": 1,
+                    "meals": {{
+                        "Breakfast": "Recipe Name",
+                        "Lunch": "Recipe Name",
+                        "Dinner": "Recipe Name"
+                    }}
+                }}
+            ]
+        }}
+
+        Only use recipe names from the available list. For variety, try not to repeat dishes.
+        Respond ONLY with the JSON, no extra text."""
+
+        if not self.available:
+            return self._fallback_meal_plan(available_recipes)
+
+        try:
+            messages = [
+                {"role": "system", "content": "You are a meal planning expert that responds only in valid JSON format."},
+                {"role": "user", "content": prompt}
+            ]
+            resp = client.chat.completions.create(model="gpt-3.5-turbo", messages=messages, max_tokens=500)
+            return resp.choices[0].message.content.strip()
+        except Exception as e:
+            print(f"GPT Error: {e}")
+            return self._fallback_meal_plan(available_recipes)
+
+    def _fallback_meal_plan(self, available_recipes):
+        """Generate a simple fallback meal plan when GPT is not available"""
+        import random
+        meal_plan = {"days": []}
+        meal_types = ["Breakfast", "Lunch", "Dinner"]
+
+        for day in range(1, 8):
+            day_meals = {}
+            for meal_type in meal_types:
+                if available_recipes:
+                    day_meals[meal_type] = random.choice(available_recipes)['title']
+                else:
+                    day_meals[meal_type] = f"{meal_type} Option"
+            meal_plan["days"].append({"day": day, "meals": day_meals})
+
+        return json.dumps(meal_plan)

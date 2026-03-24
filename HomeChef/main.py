@@ -8,6 +8,7 @@ import sys, os, json
 from PyQt5 import QtWidgets, QtCore
 from db import Database
 from gpt_client import GPTClient
+from meal_plan_widget import MealPlanWidget
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "homechef.db")
 
@@ -29,9 +30,10 @@ class MainWindow(QtWidgets.QMainWindow):
 
         # Left: Recipe list and controls
         left_v = QtWidgets.QVBoxLayout()
+        self.recipe_label = QtWidgets.QLabel("Recipes")
         self.recipe_list = QtWidgets.QListWidget()
         self.recipe_list.itemClicked.connect(self.on_recipe_selected)
-        left_v.addWidget(QtWidgets.QLabel("Recipes"))
+        left_v.addWidget(self.recipe_label)
         left_v.addWidget(self.recipe_list)
 
         ing_search_h = QtWidgets.QHBoxLayout()
@@ -41,6 +43,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.find_btn.clicked.connect(self.find_recipes)
         ing_search_h.addWidget(self.ing_input)
         ing_search_h.addWidget(self.find_btn)
+        self.ing_search_layout = ing_search_h
         left_v.addLayout(ing_search_h)
 
         pantry_g_h = QtWidgets.QHBoxLayout()
@@ -52,19 +55,54 @@ class MainWindow(QtWidgets.QMainWindow):
         pantry_g_h.addWidget(self.grocery_btn)
         left_v.addLayout(pantry_g_h)
 
+        # Meal Plan button
+        self.meal_plan_btn = QtWidgets.QPushButton("🍽️ Meal Planner")
+        self.meal_plan_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #ff9800;
+                color: white;
+                font-weight: bold;
+                padding: 8px;
+                border-radius: 4px;
+            }
+            QPushButton:hover {
+                background-color: #f57c00;
+            }
+        """)
+        self.meal_plan_btn.clicked.connect(self.show_meal_plan)
+        left_v.addWidget(self.meal_plan_btn)
+
+        # Back to recipes button (initially hidden)
+        self.back_btn = QtWidgets.QPushButton("← Back to Recipes")
+        self.back_btn.clicked.connect(self.show_recipes)
+        self.back_btn.hide()
+        left_v.addWidget(self.back_btn)
+
         hbox.addLayout(left_v, 2)
 
-        # Middle: Recipe details and cook controls
+        # Middle: Stacked widget for recipe details and meal plan
         mid_v = QtWidgets.QVBoxLayout()
-        mid_v.addWidget(QtWidgets.QLabel("Recipe Details"))
+        self.stacked_widget = QtWidgets.QStackedWidget()
+
+        # Recipe details view
+        recipe_widget = QtWidgets.QWidget()
+        recipe_layout = QtWidgets.QVBoxLayout(recipe_widget)
+        recipe_layout.addWidget(QtWidgets.QLabel("Recipe Details"))
         self.detail = QtWidgets.QTextEdit()
         self.detail.setReadOnly(True)
-        mid_v.addWidget(self.detail)
+        recipe_layout.addWidget(self.detail)
         cook_h = QtWidgets.QHBoxLayout()
         self.cook_btn = QtWidgets.QPushButton("Start Cooking (Step-by-step)")
         self.cook_btn.clicked.connect(self.start_cooking)
         cook_h.addWidget(self.cook_btn)
-        mid_v.addLayout(cook_h)
+        recipe_layout.addLayout(cook_h)
+        self.stacked_widget.addWidget(recipe_widget)
+
+        # Meal plan view
+        self.meal_plan_widget = MealPlanWidget(self.db, self.gpt)
+        self.stacked_widget.addWidget(self.meal_plan_widget)
+
+        mid_v.addWidget(self.stacked_widget)
         hbox.addLayout(mid_v, 4)
 
         # Right: Chatbot
@@ -169,6 +207,28 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         dlg = StepByStepDialog(self.db, self.gpt, self.current_recipe, parent=self)
         dlg.exec_()
+
+    def show_meal_plan(self):
+        # Switch to meal plan view
+        self.stacked_widget.setCurrentIndex(1)
+        self.meal_plan_btn.hide()
+        self.back_btn.show()
+        # Hide recipe-related widgets
+        self.recipe_label.hide()
+        self.recipe_list.hide()
+        self.ing_input.hide()
+        self.find_btn.hide()
+
+    def show_recipes(self):
+        # Switch back to recipe view
+        self.stacked_widget.setCurrentIndex(0)
+        self.meal_plan_btn.show()
+        self.back_btn.hide()
+        # Show recipe-related widgets
+        self.recipe_label.show()
+        self.recipe_list.show()
+        self.ing_input.show()
+        self.find_btn.show()
 
 # Simple dialogs for pantry and grocery
 class PantryDialog(QtWidgets.QDialog):
