@@ -36,6 +36,17 @@ class Database:
             name TEXT UNIQUE
         )
         """)
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS meal_plans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            week_start TEXT,
+            day_of_week INTEGER,
+            meal_type TEXT,
+            recipe_id INTEGER,
+            custom_meal TEXT,
+            FOREIGN KEY (recipe_id) REFERENCES recipes(id)
+        )
+        """)
         conn.commit()
         # seed data if new
         if first:
@@ -167,3 +178,55 @@ class Database:
             if not any(low in p for p in pantry):
                 missing.append(ing)
         return missing
+
+    def save_meal_plan(self, week_start, day_of_week, meal_type, recipe_id=None, custom_meal=None):
+        conn = self.get_conn()
+        cur = conn.cursor()
+        cur.execute("DELETE FROM meal_plans WHERE week_start=? AND day_of_week=? AND meal_type=?",
+                    (week_start, day_of_week, meal_type))
+        cur.execute("INSERT INTO meal_plans (week_start, day_of_week, meal_type, recipe_id, custom_meal) VALUES (?, ?, ?, ?, ?)",
+                    (week_start, day_of_week, meal_type, recipe_id, custom_meal))
+        conn.commit()
+        conn.close()
+
+    def get_meal_plan(self, week_start):
+        conn = self.get_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT day_of_week, meal_type, recipe_id, custom_meal FROM meal_plans WHERE week_start=?", (week_start,))
+        rows = cur.fetchall()
+        conn.close()
+        plan = {}
+        for r in rows:
+            day = r[0]
+            meal_type = r[1]
+            recipe_id = r[2]
+            custom_meal = r[3]
+            if day not in plan:
+                plan[day] = {}
+            if recipe_id:
+                recipe = self.get_recipe_by_id(recipe_id)
+                plan[day][meal_type] = {"type": "recipe", "data": recipe}
+            else:
+                plan[day][meal_type] = {"type": "custom", "data": custom_meal}
+        return plan
+
+    def clear_meal_plan(self, week_start):
+        conn = self.get_conn()
+        cur = conn.cursor()
+        cur.execute("DELETE FROM meal_plans WHERE week_start=?", (week_start,))
+        conn.commit()
+        conn.close()
+
+    def get_all_ingredients_for_week(self, week_start):
+        plan = self.get_meal_plan(week_start)
+        all_ingredients = []
+        for day in plan:
+            for meal_type in plan[day]:
+                meal = plan[day][meal_type]
+                if meal["type"] == "recipe" and meal["data"]:
+                    all_ingredients.extend(meal["data"]["ingredients"])
+                elif meal["type"] == "custom" and meal["data"]:
+                    pass
+        unique = list(set(all_ingredients))
+        unique.sort()
+        return unique
