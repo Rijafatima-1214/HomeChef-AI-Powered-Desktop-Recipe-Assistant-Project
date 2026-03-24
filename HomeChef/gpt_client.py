@@ -8,12 +8,14 @@ from typing import List
 
 OPENAI_KEY = os.getenv("OPENAI_API_KEY")
 
+client = None
 try:
-    import openai
+    from openai import OpenAI
     if OPENAI_KEY:
-        openai.api_key = OPENAI_KEY
+        client = OpenAI(api_key=OPENAI_KEY)
 except Exception:
-    openai = None
+    OpenAI = None
+    client = None
 
 def _safe_response(prompt: str) -> str:
     # A lightweight fallback if OpenAI key is missing or package not available.
@@ -24,7 +26,7 @@ def _safe_response(prompt: str) -> str:
 
 class GPTClient:
     def __init__(self):
-        self.available = (OPENAI_KEY is not None) and (openai is not None)
+        self.available = (OPENAI_KEY is not None) and (client is not None)
 
     def suggest_recipes_with_gpt(self, ingredients: List[str], db_matches: List[dict]) -> str:
         prompt = f"""You are a helpful cooking assistant. The user has the following ingredients: {', '.join(ingredients)}.
@@ -38,8 +40,8 @@ Third, give 3 substitution suggestions for common missing items."""
                 {"role":"system", "content":"You are a helpful cooking assistant that gives concise recipe ideas and substitutions."},
                 {"role":"user", "content": prompt}
             ]
-            resp = openai.ChatCompletion.create(model="gpt-3.5-turbo", messages=messages, max_tokens=300)
-            return resp['choices'][0]['message']['content'].strip()
+            resp = client.chat.completions.create(model="gpt-3.5-turbo", messages=messages, max_tokens=300)
+            return resp.choices[0].message.content.strip()
         except Exception as e:
             return f"(OpenAI error) {e}"
 
@@ -54,7 +56,7 @@ Third, give 3 substitution suggestions for common missing items."""
                 {"role":"system", "content":"You are a helpful, concise cooking assistant."},
                 {"role":"user", "content": prompt}
             ]
-            resp = openai.ChatCompletion.create(model="gpt-3.5-turbo", messages=messages, max_tokens=300)
-            return resp['choices'][0]['message']['content'].strip()
+            resp = client.chat.completions.create(model="gpt-3.5-turbo", messages=messages, max_tokens=300)
+            return resp.choices[0].message.content.strip()
         except Exception as e:
             return f"(OpenAI error) {e}"
